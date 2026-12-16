@@ -10,9 +10,11 @@ wxcode_hook_config/
 │   ├── check-wechat-update.yml   # 定时检查更新 workflow
 │   └── extract-hook-config.yml   # 提取 Hook 配置 workflow
 ├── scripts/
-│   └── extract_hook_config.py    # 核心提取脚本（CI 适配）
+│   ├── extract_hook_config.py    # 核心提取脚本（CI 适配）
+│   └── merge_configs.py          # 国内全量配置合并脚本
 ├── config/
-│   ├── known_configs.json        # 已知版本配置表
+│   ├── known_configs.json        # 已知版本配置表（权威源）
+│   ├── all_configs.json          # 国内版全量配置表（自动合并生成）
 │   └── hook_config_*.json        # CI 生成的单版本配置
 ├── .last_apk_url                 # 上次成功提取的 APK 链接记录
 ├── README.md
@@ -61,7 +63,13 @@ python scripts/extract_hook_config.py wx-8.0.76.apk --detect-version
 
 ## 输出格式
 
-生成的配置 JSON 会保存在 `config/` 目录下（如 `config/hook_config_8.0.76.json`），与 `known_configs.json` 放在一起。
+生成的配置 JSON 会保存在 `config/` 目录下，按发行版分文件命名（避免国内版与 Play 版互相覆盖）：
+
+| 文件 | 说明 |
+|------|------|
+| `hook_config_domestic_<版本>.json` | 国内版（`--edition domestic`，默认） |
+| `hook_config_play_<版本>.json` | Play 版（`--edition play`） |
+| `hook_config_<版本>.json` | 早期无发行版前缀的文件，视为国内版 |
 
 ```json
 {
@@ -71,6 +79,70 @@ python scripts/extract_hook_config.py wx-8.0.76.apk --detect-version
   "a7": "plugin.appbrand.jsapi.auth.m2"
 }
 ```
+
+写入后会自动同步 `known_configs.json` 与国内全量表 `config/all_configs.json`（见下节）；Play 版不参与合并。
+
+## 总配置文件（国内全量）
+
+`config/all_configs.json` 汇总国内版已收录的**所有版本** Hook 配置，消费方读这一份即可，无需再拼接分版本文件。
+
+格式与 Hook 侧使用的完整配置一致：顶层 `common` 放公共字段，各版本号直接作为顶层键，与 `common` 同值的方法字段省略不写。
+
+- 来源：`config/known_configs.json`（权威源）+ 全部 `hook_config_domestic_*.json` / 旧版 `hook_config_<版本>.json`
+- 只合并国内版；Play 版包路径为 `plugin.type.jsapi.auth`，不会混入
+- 4 空格缩进、版本按数值升序（`8.0.9` 不会排到 `8.0.10` 之后）、LF 换行
+- `_note` 等注释字段只保留在 `known_configs.json`，不进入全量表
+- 文件由脚本生成，**请勿手工编辑**
+
+```json
+{
+    "common": {
+        "j1_static_method": "d",
+        "j1_instance_method": "g"
+    },
+    "8.0.49": {
+        "j1": "u70.k1",
+        "c": "o60.c",
+        "a1": "plugin.appbrand.jsapi.auth.b2",
+        "a7": "plugin.appbrand.jsapi.auth.f2",
+        "j1_instance_method": "f"
+    },
+    "8.0.81": {
+        "j1": "jr0.i1",
+        "c": "dq0.c",
+        "a1": "plugin.appbrand.jsapi.auth.i2",
+        "a7": "plugin.appbrand.jsapi.auth.m2",
+        "j1_static_method": "e"
+    }
+}
+```
+
+> `8.0.49` 只覆盖 `j1_instance_method`（`f`），`8.0.81` 只覆盖 `j1_static_method`（`e`）；其余与 `common` 相同的字段一律省略。
+
+手动重建 / 校验：
+
+```bash
+# 单独重建全量表（新版本同时补入 known_configs.json）
+python scripts/merge_configs.py
+
+# 只重建全量表，不改动已知版本表
+python scripts/merge_configs.py --no-update-known
+
+# 校验全量表是否为最新（过期返回 1，可用于 CI / 提交前检查）
+python scripts/merge_configs.py --check
+```
+
+合并规则：
+
+| 场景 | 处理方式 |
+|------|----------|
+| `known_configs.json` 与分版本文件字段冲突 | 以已知版本表为准，脚本打印告警 |
+| 已知版本表缺失的字段 | 由分版本文件补全 |
+| 分版本文件出现新版本 | 自动补入 `known_configs.json` 与全量表 |
+| `hook_config_play_*.json`（Play 版） | 跳过，不进入国内全量表 |
+| `hook_config_unknown.json` 等非法版本号 | 跳过，不进入任何表 |
+
+> 提取脚本默认在写入 `config/` 后自动执行合并（仅国内版）；使用 `--no-merge` 可关闭。
 
 ## 配置项说明
 
@@ -92,12 +164,20 @@ python scripts/extract_hook_config.py wx-8.0.76.apk --detect-version
 | 8.0.72 | `dl0.k1` | `yj0.c` | `h2` | `l2` | |
 | 8.0.74 | `gm0.j1` | `bl0.c` | `h2` | `l2` | |
 | 8.0.76 | `hm0.j1` | `cl0.c` | `i2` | `m2` | 混淆位移！ |
+| 8.0.77 | `ho0.j1` | `cn0.c` | `i2` | `m2` | j1_static=e |
+| 8.0.78 | `gp0.j1` | `bo0.c` | `i2` | `m2` | j1_static=e |
+| 8.0.79 | `pp0.i1` | `ko0.c` | `i2` | `m2` | j1_static=e，j1 类名改 i1 |
+| 8.0.80 | `zp0.j1` | `uo0.c` | `i2` | `m2` | j1_static=e |
+| 8.0.81 | `jr0.i1` | `dq0.c` | `i2` | `m2` | j1_static=e，j1 类名改 i1 |
 
 > **8.0.76 注意**: h2/l2 发生了混淆位移，不再是登录回调实现。
 > - h2 → 2 参构造，不再是 a1(o2 回调)
 > - l2 → Parcelable.Creator，不再是 a7(双参回调)
 > - i2 → 新的 a1（单参 o2 回调，`new i2(this)`）
 > - m2 → 新的 a7（双参回调，`new m2(this, o2)`）
+
+> **8.0.77 起**: `j1` 的静态方法由 `d()` 变为 `e()`，即调用链为 `ho0.j1.e().g(...)`；
+> 8.0.79 / 8.0.81 的 `j1` 类名从 `j1` 变成了 `i1`（`pp0.i1`、`jr0.i1`），方法链不变。
 
 ## 多平台同步
 
@@ -151,12 +231,15 @@ git push
 
 **2. `extract-hook-config.yml` — 提取 Hook 配置**
 - 触发：手动触发 / 被 check-wechat-update 调用
+- 参数：`apk_url`、`version`（可留空自动识别）、`edition`（`domestic` 国内版 / `play` Play 版）、`package_format`（`auto`/`apk`/`apks`，APKS 会自动取 `base.apk`）
 - 运行时自动：
   1. 安装 Python 3.11 + Java 17
   2. 下载 jadx 1.5.5
   3. 从 URL 或 artifacts 获取 APK
   4. 快速反编译目标包（仅 30 秒）
-  5. 提取配置并上传为 artifact
+  5. 提取配置写入 `config/hook_config_<发行版>_<版本>.json`
+  6. 同步总配置：新版本补入 `known_configs.json`，重建并校验 `config/all_configs.json`
+  7. 三份配置一起提交到仓库，并上传 artifact
 
 ### Gitee CI
 

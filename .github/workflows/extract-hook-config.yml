@@ -164,11 +164,24 @@ jobs:
           echo "运行: $CMD"
           eval $CMD
 
+      - name: 同步总配置表（known_configs + all_configs）
+        id: merge
+        shell: bash
+        run: |
+          set -e
+          # 新版本已写入 config/hook_config_<发行版>_<版本>.json，
+          # 这里把它并入 known_configs.json，并重建国内版全量配置表 all_configs.json
+          # （Play 版包路径不同，不会进入国内全量表）
+          python3 scripts/merge_configs.py --verbose
+          python3 scripts/merge_configs.py --check
+
       - name: 上传提取结果（artifact 备份）
         uses: actions/upload-artifact@v6
         with:
           name: hook-config
-          path: config/hook_config_*.json
+          path: |
+            config/hook_config_*.json
+            config/all_configs.json
           retention-days: 90
 
       - name: 提交配置到仓库
@@ -177,57 +190,42 @@ jobs:
         run: |
           set -e
 
-          # 确定版本号
+          # 确定版本号与发行版
           VERSION="${{ inputs.version }}"
           if [ -z "$VERSION" ]; then
             VERSION="${{ steps.get_apk.outputs.inferred_version }}"
           fi
 
-          # 查找生成的配置文件
-          CONFIG_FILE=$(ls config/hook_config_*.json 2>/dev/null | head -1)
+          EDITION="${{ inputs.edition }}"
+          if [ -z "$EDITION" ]; then
+            EDITION="domestic"
+          fi
+
+          # 优先使用本次版本对应的文件，避免误取历史文件
+          CONFIG_FILE=""
+          if [ -n "$VERSION" ] && [ -f "config/hook_config_${EDITION}_${VERSION}.json" ]; then
+            CONFIG_FILE="config/hook_config_${EDITION}_${VERSION}.json"
+          else
+            CONFIG_FILE=$(ls -t config/hook_config_*.json 2>/dev/null | head -1 || true)
+          fi
+
           if [ -z "$CONFIG_FILE" ]; then
-            echo "::warning::未找到生成的配置文件，跳过提交"
-            exit 0
+            echo "::warning::未找到生成的配置文件，仅提交总配置变更（如有）"
+          else
+            echo "生成的配置文件: $CONFIG_FILE"
           fi
 
-          echo "生成的配置文件: $CONFIG_FILE"
-
-          # 更新 known_configs.json
-          if [ -n "$VERSION" ]; then
-            echo "更新 known_configs.json（版本 $VERSION）..."
-            export CONFIG_FILE
-            python3 -c '
-          import json, os
-          config_file = os.environ["CONFIG_FILE"]
-          known_file = "config/known_configs.json"
-
-          # 读取提取到的配置
-          with open(config_file, "r", encoding="utf-8") as f:
-              new_config = json.load(f)
-
-          # 读取已知配置表
-          with open(known_file, "r", encoding="utf-8") as f:
-              known = json.load(f)
-
-          # 合并新版本配置
-          for ver, cfg in new_config.items():
-              if ver not in known.get("versions", {}):
-                  known["versions"][ver] = cfg
-                  print(f"  已添加 {ver} 到 known_configs.json")
-
-          with open(known_file, "w", encoding="utf-8") as f:
-              json.dump(known, f, indent=2, ensure_ascii=False)
-              f.write('\n')  # 确保文件末尾有换行符
-
-          print("  known_configs.json 更新完成")
-          '
-          fi
-
-          # Git 提交
+          # Git 提交：分版本文件 + 已知版本表 + 国内全量配置表
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add config/hook_config_*.json config/known_configs.json
+          git add config/known_configs.json
+          if ls config/hook_config_*.json >/dev/null 2>&1; then
+            git add config/hook_config_*.json
+          fi
+          if [ -f config/all_configs.json ]; then
+            git add config/all_configs.json
+          fi
 
           if git diff --cached --quiet; then
             echo "没有变更需要提交"
@@ -235,7 +233,9 @@ jobs:
           fi
 
           COMMIT_MSG="chore: add hook config"
-          [ -n "$VERSION" ] && COMMIT_MSG="$COMMIT_MSG for WeChat $VERSION"
+          if [ -n "$VERSION" ]; then
+            COMMIT_MSG="$COMMIT_MSG for WeChat $VERSION ($EDITION)"
+          fi
           COMMIT_MSG="$COMMIT_MSG [skip ci]"
 
           git commit -m "$COMMIT_MSG"
@@ -252,4 +252,22 @@ jobs:
           echo "  Hook 配置提取完成"
           echo "========================================="
           ls -la config/hook_config_*.json 2>/dev/null || echo "(config 目录无新文件)"
+          echo "-----------------------------------------"
+          python3 - <<'PYEOF'
+          import json, pathlib, re
+
+          p = pathlib.Path("config/all_configs.json")
+          if not p.exists():
+              print("国内全量表: 不存在")
+          else:
+              d = json.loads(p.read_text(encoding="utf-8"))
+              vers = [k for k in d if re.fullmatch(r"\d+(?:\.\d+)+", k)]
+              vers.sort(key=lambda v: tuple(int(x) for x in v.split(".")))
+              print(f"国内全量表: {p.name}  版本数={len(vers)}  最新={vers[-1] if vers else '(空)'}")
+              if d.get("common"):
+                  print(f"  common: {d['common']}")
+              for v in vers[-3:]:
+                  c = d[v]
+                  print(f"  {v}: j1={c.get('j1')} c={c.get('c')} a1={c.get('a1')} a7={c.get('a7')}")
+          PYEOF
           echo "========================================="

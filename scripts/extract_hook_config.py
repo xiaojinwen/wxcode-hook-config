@@ -15,6 +15,9 @@
 
   # CI（工作在 /github/workspace/apk/ 下）
   python scripts/extract_hook_config.py /github/workspace/apk/wx-8.0.76.apk 8.0.76 --fast --ci
+
+  # 只提取，不改动总配置
+  python scripts/extract_hook_config.py wx-8.0.76.apk 8.0.76 --fast --no-merge
 """
 
 import re, sys, json, os, subprocess, zipfile, shutil
@@ -577,6 +580,38 @@ class DexFallbackSearcher:
 # ============================================================
 # 主入口
 # ============================================================
+# ============================================================
+# 总配置同步（config/all_configs.json）
+# ============================================================
+def update_merged_config(log: Log) -> None:
+    """
+    提取完成后重建国内版全量配置表（含 known_configs.json 补充）。
+    合并逻辑在 merge_configs.py 中，此处只做 best-effort 调用，
+    失败仅告警，不影响本次提取结果。
+    """
+    if str(SCRIPT_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPT_DIR))
+    try:
+        import merge_configs
+    except Exception as e:
+        log.warn(f"未加载 merge_configs.py，跳过总配置同步: {e}")
+        return
+
+    try:
+        result = merge_configs.sync(config_dir=OUTPUT_DIR, update_known=True)
+    except Exception as e:
+        log.warn(f"总配置同步失败（不影响本次提取）: {e}")
+        return
+
+    log.ok(f"总配置已更新: {result['path'].name}"
+           f"（{result['count']} 个版本，最新 {result['latest']}）")
+    if result["added_to_known"]:
+        log.info(f"known_configs.json 新增: {', '.join(result['added_to_known'])}")
+
+
+# ============================================================
+# 主入口
+# ============================================================
 def main():
     import argparse
 
@@ -604,6 +639,8 @@ def main():
                         help="从 APK 内部读取 versionName（需要安装 aapt）")
     parser.add_argument("--edition", choices=["auto", "domestic", "play"], default="auto",
                         help="微信发行版：domestic=国内版，play=Play版，auto=按包路径自动识别")
+    parser.add_argument("--no-merge", action="store_true",
+                        help="不自动更新总配置（config/all_configs.json 与 known_configs.json）")
     args = parser.parse_args()
     log = Log(args.verbose)
 
@@ -703,6 +740,18 @@ def main():
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding='utf-8')
     log.ok(f"配置已保存: {out_p}")
+
+    # 同步总配置：仅国内版参与合并，Play 版包路径不同，不进国内全量表
+    if args.no_merge:
+        log.info("已跳过总配置同步（--no-merge）")
+    elif edition != "domestic":
+        log.info(f"{edition} 版不进入国内全量表，跳过总配置同步")
+    elif out_p.resolve().parent == OUTPUT_DIR.resolve():
+        update_merged_config(log)
+    else:
+        log.info(f"输出不在 {OUTPUT_DIR.name}/ 目录，跳过总配置同步"
+                 f"（可运行 python scripts/merge_configs.py）")
+
     print()
     print(json.dumps(config, indent=2, ensure_ascii=False))
 

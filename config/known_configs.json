@@ -50,6 +50,44 @@
       "a1": "plugin.appbrand.jsapi.auth.i2",
       "a7": "plugin.appbrand.jsapi.auth.m2",
       "_note": "8.0.76 混淆位移: h2->i2(a1), l2->m2(a7)"
+    },
+    "8.0.77": {
+      "j1": "ho0.j1",
+      "c": "cn0.c",
+      "a1": "plugin.appbrand.jsapi.auth.i2",
+      "a7": "plugin.appbrand.jsapi.auth.m2",
+      "j1_static_method": "e",
+      "_note": "j1 静态方法由 d() 变为 e()"
+    },
+    "8.0.78": {
+      "j1": "gp0.j1",
+      "c": "bo0.c",
+      "a1": "plugin.appbrand.jsapi.auth.i2",
+      "a7": "plugin.appbrand.jsapi.auth.m2",
+      "j1_static_method": "e"
+    },
+    "8.0.79": {
+      "j1": "pp0.i1",
+      "c": "ko0.c",
+      "a1": "plugin.appbrand.jsapi.auth.i2",
+      "a7": "plugin.appbrand.jsapi.auth.m2",
+      "j1_static_method": "e",
+      "_note": "j1 类名由 j1 变为 i1"
+    },
+    "8.0.80": {
+      "j1": "zp0.j1",
+      "c": "uo0.c",
+      "a1": "plugin.appbrand.jsapi.auth.i2",
+      "a7": "plugin.appbrand.jsapi.auth.m2",
+      "j1_static_method": "e"
+    },
+    "8.0.81": {
+      "j1": "jr0.i1",
+      "c": "dq0.c",
+      "a1": "plugin.appbrand.jsapi.auth.i2",
+      "a7": "plugin.appbrand.jsapi.auth.m2",
+      "j1_static_method": "e",
+      "_note": "j1 类名由 j1 变为 i1"
     }
   },
   "common": {

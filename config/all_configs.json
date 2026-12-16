@@ -1,0 +1,84 @@
+{
+    "common": {
+        "j1_static_method": "d",
+        "j1_instance_method": "g"
+    },
+    "8.0.49": {
+        "j1": "u70.k1",
+        "c": "o60.c",
+        "a1": "plugin.appbrand.jsapi.auth.b2",
+        "a7": "plugin.appbrand.jsapi.auth.f2",
+        "j1_instance_method": "f"
+    },
+    "8.0.62": {
+        "j1": "of0.j1",
+        "c": "he0.c",
+        "a1": "plugin.appbrand.jsapi.auth.h2",
+        "a7": "plugin.appbrand.jsapi.auth.l2"
+    },
+    "8.0.70": {
+        "j1": "yj0.j1",
+        "c": "ti0.c",
+        "a1": "plugin.appbrand.jsapi.auth.h2",
+        "a7": "plugin.appbrand.jsapi.auth.l2"
+    },
+    "8.0.71": {
+        "j1": "tk0.j1",
+        "c": "oj0.c",
+        "a1": "plugin.appbrand.jsapi.auth.h2",
+        "a7": "plugin.appbrand.jsapi.auth.l2"
+    },
+    "8.0.72": {
+        "j1": "dl0.k1",
+        "c": "yj0.c",
+        "a1": "plugin.appbrand.jsapi.auth.h2",
+        "a7": "plugin.appbrand.jsapi.auth.l2"
+    },
+    "8.0.74": {
+        "j1": "gm0.j1",
+        "c": "bl0.c",
+        "a1": "plugin.appbrand.jsapi.auth.h2",
+        "a7": "plugin.appbrand.jsapi.auth.l2"
+    },
+    "8.0.76": {
+        "j1": "hm0.j1",
+        "c": "cl0.c",
+        "a1": "plugin.appbrand.jsapi.auth.i2",
+        "a7": "plugin.appbrand.jsapi.auth.m2"
+    },
+    "8.0.77": {
+        "j1": "ho0.j1",
+        "c": "cn0.c",
+        "a1": "plugin.appbrand.jsapi.auth.i2",
+        "a7": "plugin.appbrand.jsapi.auth.m2",
+        "j1_static_method": "e"
+    },
+    "8.0.78": {
+        "j1": "gp0.j1",
+        "c": "bo0.c",
+        "a1": "plugin.appbrand.jsapi.auth.i2",
+        "a7": "plugin.appbrand.jsapi.auth.m2",
+        "j1_static_method": "e"
+    },
+    "8.0.79": {
+        "j1": "pp0.i1",
+        "c": "ko0.c",
+        "a1": "plugin.appbrand.jsapi.auth.i2",
+        "a7": "plugin.appbrand.jsapi.auth.m2",
+        "j1_static_method": "e"
+    },
+    "8.0.80": {
+        "j1": "zp0.j1",
+        "c": "uo0.c",
+        "a1": "plugin.appbrand.jsapi.auth.i2",
+        "a7": "plugin.appbrand.jsapi.auth.m2",
+        "j1_static_method": "e"
+    },
+    "8.0.81": {
+        "j1": "jr0.i1",
+        "c": "dq0.c",
+        "a1": "plugin.appbrand.jsapi.auth.i2",
+        "a7": "plugin.appbrand.jsapi.auth.m2",
+        "j1_static_method": "e"
+    }
+}

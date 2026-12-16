@@ -136,3 +136,6 @@ dmypy.json
 
 # Cython debug symbols
 cython_debug/
+
+# Agent workspace (WorkBuddy 项目记忆)
+.workbuddy/
