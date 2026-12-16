@@ -95,6 +95,9 @@ def ensure_jadx(jadx_dir: Path, log: Log) -> Optional[Path]:
     # Windows
     jadx_bat = jadx_dir / "bin" / "jadx.bat"
 
+    # Windows 下必须用 jadx.bat：bin/jadx 是 shell 脚本，直接执行会报 WinError 193
+    if os.name == "nt" and jadx_bat.exists():
+        return jadx_bat
     if jadx_bin.exists():
         return jadx_bin
     if jadx_bat.exists():
@@ -137,7 +140,7 @@ def detect_version_from_apk(apk_path: Path, log: Log) -> Optional[str]:
         try:
             result = subprocess.run(
                 [cmd_name, 'dump', 'badging', str(apk_path)],
-                capture_output=True, text=True, timeout=30
+                capture_output=True, text=True, errors="replace", timeout=30
             )
             if result.returncode == 0:
                 for line in result.stdout.split('\n'):
@@ -294,7 +297,7 @@ def decompile_apk_fast(apk_path: Path, version: str, jadx: Path, log: Log,
     log.debug(" ".join(cmd))
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        result = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=300)
         if result.returncode != 0:
             log.warn(f"jadx 返回: {result.returncode}")
         if result.stderr:
@@ -617,6 +620,34 @@ def update_merged_config(log: Log, edition: str = "domestic") -> None:
 
 
 # ============================================================
+# 结果落盘（防止残缺结果覆盖已验证配置）
+# ============================================================
+def save_config(out_p: Path, config: dict, version: str, log: Log) -> dict:
+    """
+    写入分版本配置。若同名文件已存在且字段更全（例如反编译超时后 DEX 兜底只拿到 c），
+    则保留旧文件的字段，避免把已验证的完整配置降级覆盖。
+    """
+    out_p = Path(out_p)
+    if out_p.exists():
+        try:
+            old = json.loads(out_p.read_text(encoding="utf-8")).get(version, {})
+        except Exception:
+            old = {}
+        if isinstance(old, dict):
+            new = config.get(version, {})
+            missing = [k for k in ("j1", "c", "a1", "a7") if old.get(k) and not new.get(k)]
+            if missing:
+                log.warn(f"新结果缺少 {', '.join(missing)}，保留 {out_p.name} 中已有取值")
+                merged = dict(old)
+                merged.update({k: v for k, v in new.items() if v})
+                config = {version: merged}
+
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding='utf-8')
+    return config
+
+
+# ============================================================
 # 主入口
 # ============================================================
 def main():
@@ -744,8 +775,7 @@ def main():
         output_path = str(output_dir / f"hook_config_{edition_prefix}_{version}.json")
 
     out_p = Path(output_path)
-    out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding='utf-8')
+    config = save_config(out_p, config, version, log)
     log.ok(f"配置已保存: {out_p}")
 
     # 同步总配置：按发行版写入 all_configs_<edition>.json

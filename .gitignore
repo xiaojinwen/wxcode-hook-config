@@ -139,3 +139,7 @@ cython_debug/
 
 # Agent workspace (WorkBuddy 项目记忆)
 .workbuddy/
+
+# 本地反编译产物 / jadx 工具
+.work/
+tools/
