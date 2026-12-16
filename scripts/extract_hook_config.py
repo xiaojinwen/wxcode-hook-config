@@ -581,11 +581,11 @@ class DexFallbackSearcher:
 # 主入口
 # ============================================================
 # ============================================================
-# 总配置同步（config/all_configs.json）
+# 总配置同步（config/all_configs_<edition>.json）
 # ============================================================
-def update_merged_config(log: Log) -> None:
+def update_merged_config(log: Log, edition: str = "domestic") -> None:
     """
-    提取完成后重建国内版全量配置表（含 known_configs.json 补充）。
+    提取完成后重建该发行版的全量配置表（含已知表补充）。
     合并逻辑在 merge_configs.py 中，此处只做 best-effort 调用，
     失败仅告警，不影响本次提取结果。
     """
@@ -598,15 +598,22 @@ def update_merged_config(log: Log) -> None:
         return
 
     try:
-        result = merge_configs.sync(config_dir=OUTPUT_DIR, update_known=True)
+        result = merge_configs.sync(config_dir=OUTPUT_DIR, editions=(edition,),
+                                    update_known=True)
     except Exception as e:
         log.warn(f"总配置同步失败（不影响本次提取）: {e}")
         return
 
-    log.ok(f"总配置已更新: {result['path'].name}"
-           f"（{result['count']} 个版本，最新 {result['latest']}）")
-    if result["added_to_known"]:
-        log.info(f"known_configs.json 新增: {', '.join(result['added_to_known'])}")
+    res = result["editions"][edition]
+    label = merge_configs.EDITION_NAMES.get(edition, edition)
+    if res["text"] is None:
+        log.info(f"{label} 暂无配置，未生成 {res['path'].name}")
+        return
+    log.ok(f"{label}全量表已更新: {res['path'].name}"
+           f"（{res['count']} 个版本，最新 {res['latest']}）")
+    if res["added_to_known"]:
+        log.info(f"known_configs_{edition}.json 新增: "
+                 f"{', '.join(res['added_to_known'])}")
 
 
 # ============================================================
@@ -640,7 +647,7 @@ def main():
     parser.add_argument("--edition", choices=["auto", "domestic", "play"], default="auto",
                         help="微信发行版：domestic=国内版，play=Play版，auto=按包路径自动识别")
     parser.add_argument("--no-merge", action="store_true",
-                        help="不自动更新总配置（config/all_configs.json 与 known_configs.json）")
+                        help="不自动更新全量表（all_configs_<发行版>.json 与 known_configs_<发行版>.json）")
     args = parser.parse_args()
     log = Log(args.verbose)
 
@@ -741,13 +748,11 @@ def main():
     out_p.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding='utf-8')
     log.ok(f"配置已保存: {out_p}")
 
-    # 同步总配置：仅国内版参与合并，Play 版包路径不同，不进国内全量表
+    # 同步总配置：按发行版写入 all_configs_<edition>.json
     if args.no_merge:
         log.info("已跳过总配置同步（--no-merge）")
-    elif edition != "domestic":
-        log.info(f"{edition} 版不进入国内全量表，跳过总配置同步")
     elif out_p.resolve().parent == OUTPUT_DIR.resolve():
-        update_merged_config(log)
+        update_merged_config(log, edition)
     else:
         log.info(f"输出不在 {OUTPUT_DIR.name}/ 目录，跳过总配置同步"
                  f"（可运行 python scripts/merge_configs.py）")

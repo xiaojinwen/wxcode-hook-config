@@ -13,9 +13,12 @@ wxcode_hook_config/
 │   ├── extract_hook_config.py    # Core extraction script (CI-ready)
 │   └── merge_configs.py          # Domestic all-version config builder
 ├── config/
-│   ├── known_configs.json        # Known version table (authoritative)
-│   ├── all_configs.json          # Domestic all-version config (generated)
-│   └── hook_config_*.json        # CI-generated per-version configs
+│   ├── known_configs_domestic.json   # Domestic known-version table (authoritative)
+│   ├── known_configs_play.json       # Play known-version table (authoritative)
+│   ├── all_configs_domestic.json     # Domestic merged table (generated)
+│   ├── all_configs_play.json         # Play merged table (generated)
+│   ├── hook_config_domestic_*.json   # CI-generated domestic per-version configs
+│   └── hook_config_play_*.json       # CI-generated Play per-version configs
 ├── .last_apk_url                 # Last successfully extracted APK URL
 ├── README.md
 └── README.en.md
@@ -63,13 +66,12 @@ python scripts/extract_hook_config.py wx-8.0.76.apk --detect-version
 
 ## Output Format
 
-Generated config JSON is saved to `config/`, split by edition so domestic and Play builds never overwrite each other:
+Generated config JSON is saved to `config/`, and **every filename carries its edition** so domestic and Google Play builds are distinguishable at a glance:
 
 | File | Meaning |
 |------|---------|
-| `hook_config_domestic_<version>.json` | Domestic build (`--edition domestic`, default) |
-| `hook_config_play_<version>.json` | Play build (`--edition play`) |
-| `hook_config_<version>.json` | Legacy files without an edition prefix, treated as domestic |
+| `hook_config_domestic_<version>.json` | Domestic per-version config (`--edition domestic`, default) |
+| `hook_config_play_<version>.json` | Google Play per-version config (`--edition play`) |
 
 ```json
 {
@@ -80,18 +82,26 @@ Generated config JSON is saved to `config/`, split by edition so domestic and Pl
 }
 ```
 
-Writing a config also refreshes `known_configs.json` and the domestic all-version table `config/all_configs.json` (see below). Play builds are never merged.
+Writing a config also refreshes `known_configs_<edition>.json` and `all_configs_<edition>.json` (see below).
 
-## Merged Config (`config/all_configs.json`)
+> Legacy `hook_config_<version>.json` files without an edition prefix are still recognized, but flagged for renaming to `hook_config_domestic_<version>.json`.
 
-`config/all_configs.json` merges **every** collected domestic version, so consumers need a single file instead of stitching per-version files together.
+## Merged Config (per edition)
+
+| File | Content |
+|------|---------|
+| `config/all_configs_domestic.json` | All domestic versions |
+| `config/all_configs_play.json` | All Google Play versions |
+| `config/known_configs_domestic.json` | Domestic known-version table (authoritative) |
+| `config/known_configs_play.json` | Play known-version table (authoritative) |
+
+The two editions are kept **completely separate**: domestic uses `plugin.appbrand.jsapi.auth`, Play uses `plugin.type.jsapi.auth`, and they are never mixed.
 
 The layout matches the complete config consumed by the hook side: a top-level `common` block plus one top-level key per version, with method fields omitted whenever they equal the `common` value.
 
-- Sources: `config/known_configs.json` (authoritative) + all `hook_config_domestic_*.json` / legacy `hook_config_<version>.json`
-- Domestic only; Play builds use `plugin.type.jsapi.auth` and are excluded
+- Sources: `known_configs_<edition>.json` (authoritative) + that edition's `hook_config_<edition>_*.json`
 - 4-space indent, versions sorted numerically, LF line endings
-- `_note` and other comment fields stay in `known_configs.json` only
+- `_note` and other comment fields stay in the known table only
 - Generated file — **do not edit by hand**
 
 ```json
@@ -122,27 +132,31 @@ The layout matches the complete config consumed by the hook side: a top-level `c
 Rebuild or verify manually:
 
 ```bash
-# Rebuild the merged table (new versions are also appended to known_configs.json)
+# Rebuild both editions (new versions are also appended to the matching known table)
 python scripts/merge_configs.py
 
-# Rebuild only the merged table, leave the known table untouched
+# Single edition
+python scripts/merge_configs.py --edition domestic
+python scripts/merge_configs.py --edition play
+
+# Rebuild only, leave the known tables untouched
 python scripts/merge_configs.py --no-update-known
 
-# Verify the merged table is up to date (exit code 1 when stale)
+# Verify the tables are up to date (exit code 1 when stale)
 python scripts/merge_configs.py --check
 ```
 
-Merge rules:
+Merge rules (applied per edition):
 
 | Case | Behaviour |
 |------|-----------|
 | Field conflict between known table and per-version file | Known table wins, a warning is printed |
-| Field missing in known table | Filled from the per-version file |
-| New version found in a per-version file | Added to both `known_configs.json` and the merged table |
-| `hook_config_play_*.json` (Play build) | Skipped, never merged |
+| Field missing in the known table | Filled from the per-version file |
+| New version found in a per-version file | Added to `known_configs_<edition>.json` and its merged table |
+| Same version in domestic and Play | Each goes to its own table, no overwrite |
 | Invalid version ids such as `hook_config_unknown.json` | Skipped entirely |
 
-> The extract script merges automatically after writing into `config/` (domestic only); pass `--no-merge` to disable.
+> The extract script merges automatically after writing into `config/` (for the edition passed via `--edition`); pass `--no-merge` to disable.
 
 ## Config Fields
 
@@ -154,6 +168,8 @@ Merge rules:
 | `a7` | Dual-parameter callback (h80/j impl) | `new XX(this, callback)` |
 
 ## Known Version Configurations
+
+The domestic table lives in `config/known_configs_domestic.json`; Play lives in `config/known_configs_play.json` (currently 8.0.68: `jj0.k1` / `ei0.c` / `plugin.type.jsapi.auth.l2` / `m2`).
 
 | Version | j1 | c | a1 | a7 | Notes |
 |---------|-----|-----|-----|-----|-------|
@@ -238,7 +254,7 @@ Located in `.github/workflows/`, includes two workflows:
   3. Fetches APK from URL or artifacts
   4. Fast decompiles the target package (~30 seconds)
   5. Extracts config into `config/hook_config_<edition>_<version>.json`
-  6. Syncs merged config: appends the version to `known_configs.json`, rebuilds and verifies `config/all_configs.json`
+  6. Syncs merged tables: appends the version to `known_configs_<edition>.json`, rebuilds and verifies `all_configs_<edition>.json`
   7. Commits all three files and uploads the artifact
 
 ### Gitee CI

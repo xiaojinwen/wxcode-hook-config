@@ -13,9 +13,12 @@ wxcode_hook_config/
 │   ├── extract_hook_config.py    # 核心提取脚本（CI 适配）
 │   └── merge_configs.py          # 国内全量配置合并脚本
 ├── config/
-│   ├── known_configs.json        # 已知版本配置表（权威源）
-│   ├── all_configs.json          # 国内版全量配置表（自动合并生成）
-│   └── hook_config_*.json        # CI 生成的单版本配置
+│   ├── known_configs_domestic.json   # 国内版已知版本表（权威源）
+│   ├── known_configs_play.json       # Play 版已知版本表（权威源）
+│   ├── all_configs_domestic.json     # 国内版全量表（自动合并生成）
+│   ├── all_configs_play.json         # Play 版全量表（自动合并生成）
+│   ├── hook_config_domestic_*.json   # CI 生成的国内版单版本配置
+│   └── hook_config_play_*.json       # CI 生成的 Play 版单版本配置
 ├── .last_apk_url                 # 上次成功提取的 APK 链接记录
 ├── README.md
 └── README.en.md
@@ -63,13 +66,12 @@ python scripts/extract_hook_config.py wx-8.0.76.apk --detect-version
 
 ## 输出格式
 
-生成的配置 JSON 会保存在 `config/` 目录下，按发行版分文件命名（避免国内版与 Play 版互相覆盖）：
+生成的配置 JSON 保存在 `config/` 下，**所有文件名都带发行版标识**，国内版与 Google Play 版一眼可分：
 
 | 文件 | 说明 |
 |------|------|
-| `hook_config_domestic_<版本>.json` | 国内版（`--edition domestic`，默认） |
-| `hook_config_play_<版本>.json` | Play 版（`--edition play`） |
-| `hook_config_<版本>.json` | 早期无发行版前缀的文件，视为国内版 |
+| `hook_config_domestic_<版本>.json` | 国内版单版本配置（`--edition domestic`，默认） |
+| `hook_config_play_<版本>.json` | Google Play 版单版本配置（`--edition play`） |
 
 ```json
 {
@@ -80,19 +82,29 @@ python scripts/extract_hook_config.py wx-8.0.76.apk --detect-version
 }
 ```
 
-写入后会自动同步 `known_configs.json` 与国内全量表 `config/all_configs.json`（见下节）；Play 版不参与合并。
+写入后会自动同步 `known_configs_<发行版>.json` 与全量表 `all_configs_<发行版>.json`（见下节）。
 
-## 总配置文件（国内全量）
+> 早期无发行版前缀的 `hook_config_<版本>.json` 仍可识别，但会提示重命名为 `hook_config_domestic_<版本>.json`。
 
-`config/all_configs.json` 汇总国内版已收录的**所有版本** Hook 配置，消费方读这一份即可，无需再拼接分版本文件。
+## 全量配置表（国内版 / Google Play 版）
+
+| 文件 | 内容 |
+|------|------|
+| `config/all_configs_domestic.json` | 国内版全部历史版本 |
+| `config/all_configs_play.json` | Google Play 版全部历史版本 |
+| `config/known_configs_domestic.json` | 国内版已知版本表（权威源） |
+| `config/known_configs_play.json` | Play 版已知版本表（权威源） |
+
+两个发行版**完全分开**：国内版包路径为 `plugin.appbrand.jsapi.auth`，Play 版为 `plugin.type.jsapi.auth`，绝不混表。
 
 格式与 Hook 侧使用的完整配置一致：顶层 `common` 放公共字段，各版本号直接作为顶层键，与 `common` 同值的方法字段省略不写。
 
-- 来源：`config/known_configs.json`（权威源）+ 全部 `hook_config_domestic_*.json` / 旧版 `hook_config_<版本>.json`
-- 只合并国内版；Play 版包路径为 `plugin.type.jsapi.auth`，不会混入
+- 来源：`known_configs_<发行版>.json`（权威源）+ 同发行版的 `hook_config_<发行版>_*.json`
 - 4 空格缩进、版本按数值升序（`8.0.9` 不会排到 `8.0.10` 之后）、LF 换行
-- `_note` 等注释字段只保留在 `known_configs.json`，不进入全量表
+- `_note` 等注释字段只保留在已知表，不进入全量表
 - 文件由脚本生成，**请勿手工编辑**
+
+`all_configs_domestic.json` 示例：
 
 ```json
 {
@@ -117,13 +129,34 @@ python scripts/extract_hook_config.py wx-8.0.76.apk --detect-version
 }
 ```
 
+`all_configs_play.json` 示例：
+
+```json
+{
+    "common": {
+        "j1_static_method": "d",
+        "j1_instance_method": "g"
+    },
+    "8.0.68": {
+        "j1": "jj0.k1",
+        "c": "ei0.c",
+        "a1": "com.tencent.mm.plugin.type.jsapi.auth.l2",
+        "a7": "com.tencent.mm.plugin.type.jsapi.auth.m2"
+    }
+}
+```
+
 > `8.0.49` 只覆盖 `j1_instance_method`（`f`），`8.0.81` 只覆盖 `j1_static_method`（`e`）；其余与 `common` 相同的字段一律省略。
 
 手动重建 / 校验：
 
 ```bash
-# 单独重建全量表（新版本同时补入 known_configs.json）
+# 重建两个发行版的全量表（新版本同时补入对应已知表）
 python scripts/merge_configs.py
+
+# 只处理一个发行版
+python scripts/merge_configs.py --edition domestic
+python scripts/merge_configs.py --edition play
 
 # 只重建全量表，不改动已知版本表
 python scripts/merge_configs.py --no-update-known
@@ -132,17 +165,17 @@ python scripts/merge_configs.py --no-update-known
 python scripts/merge_configs.py --check
 ```
 
-合并规则：
+合并规则（按发行版各自独立执行）：
 
 | 场景 | 处理方式 |
 |------|----------|
-| `known_configs.json` 与分版本文件字段冲突 | 以已知版本表为准，脚本打印告警 |
-| 已知版本表缺失的字段 | 由分版本文件补全 |
-| 分版本文件出现新版本 | 自动补入 `known_configs.json` 与全量表 |
-| `hook_config_play_*.json`（Play 版） | 跳过，不进入国内全量表 |
+| 已知表与分版本文件字段冲突 | 以已知版本表为准，脚本打印告警 |
+| 已知表缺失的字段 | 由分版本文件补全 |
+| 分版本文件出现新版本 | 自动补入 `known_configs_<发行版>.json` 与对应全量表 |
+| 国内版与 Play 版同名版本 | 各进各的表，互不覆盖 |
 | `hook_config_unknown.json` 等非法版本号 | 跳过，不进入任何表 |
 
-> 提取脚本默认在写入 `config/` 后自动执行合并（仅国内版）；使用 `--no-merge` 可关闭。
+> 提取脚本默认在写入 `config/` 后自动执行合并（按本次 `--edition`）；使用 `--no-merge` 可关闭。
 
 ## 配置项说明
 
@@ -154,6 +187,8 @@ python scripts/merge_configs.py --check
 | `a7` | 双参回调（h80/j 实现） | `new XX(this, callback)` |
 
 ## 已知版本配置
+
+国内版下表维护在 `config/known_configs_domestic.json`，Play 版维护在 `config/known_configs_play.json`（当前 8.0.68：`jj0.k1` / `ei0.c` / `plugin.type.jsapi.auth.l2` / `m2`）。
 
 | 版本 | j1 | c | a1 | a7 | 备注 |
 |------|-----|-----|-----|-----|------|
@@ -238,7 +273,7 @@ git push
   3. 从 URL 或 artifacts 获取 APK
   4. 快速反编译目标包（仅 30 秒）
   5. 提取配置写入 `config/hook_config_<发行版>_<版本>.json`
-  6. 同步总配置：新版本补入 `known_configs.json`，重建并校验 `config/all_configs.json`
+  6. 同步全量表：新版本补入 `known_configs_<发行版>.json`，重建并校验 `all_configs_<发行版>.json`
   7. 三份配置一起提交到仓库，并上传 artifact
 
 ### Gitee CI

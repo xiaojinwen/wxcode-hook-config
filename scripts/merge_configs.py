@@ -2,13 +2,16 @@
 """
 微信 Hook 配置合并工具
 
-把「人工维护的已知版本表」config/known_configs.json 与「流水线每次提取生成的分版本配置」
-config/hook_config_*.json 合并成一份国内版全量配置表 config/all_configs.json。
+把「人工维护的已知版本表」与「流水线每次提取生成的分版本配置」按发行版合并成全量配置表。
+国内版与 Google Play 版包路径不同（plugin.appbrand / plugin.type），必须分开成表、分开命名。
 
-分版本文件名约定（由 extract_hook_config.py 生成）：
-  hook_config_domestic_8.0.81.json   国内版
-  hook_config_play_8.0.68.json       Play 版（不进入国内全量表）
-  hook_config_8.0.76.json            早期无发行版前缀的文件，按国内版处理
+文件命名（全部带发行版标识）：
+
+  known_configs_<edition>.json          人工维护的已知版本表（权威源）
+  hook_config_<edition>_<版本>.json     流水线提取生成的分版本配置
+  all_configs_<edition>.json            合并生成的全量配置表
+
+  edition: domestic = 国内版，play = Google Play 版
 
 输出格式与 Hook 侧使用的完整配置一致：顶层 `common` 放公共字段，
 各版本号直接作为顶层键；与 common 同值的方法字段省略不写（稀疏格式）。
@@ -28,17 +31,17 @@ config/hook_config_*.json 合并成一份国内版全量配置表 config/all_con
   }
 
 合并规则：
-  - 只合并国内版（domestic）配置，Play 版包路径不同，绝不混入；
-  - known_configs.json 为权威源，字段优先；分版本文件只补缺失字段，
+  - 按发行版独立合并，国内版与 Play 版绝不混表；
+  - 已知版本表为权威源，字段优先；分版本文件只补缺失字段，
     与已知表冲突时保留已知表的值并告警；
   - 版本号按数值排序（8.0.9 < 8.0.10）；
-  - `_note` 等下划线开头的注释字段只留在 known_configs.json，不进入全量表。
+  - `_note` 等下划线开头的注释字段只留在已知表，不进入全量表。
 
 用法:
-  python scripts/merge_configs.py                     # 同步已知表 + 重建全量表（流水线默认）
-  python scripts/merge_configs.py --no-update-known   # 只重建全量表，不改动已知表
-  python scripts/merge_configs.py --check             # 校验全量表是否为最新（过期返回 1）
-  python scripts/merge_configs.py -o other.json -v
+  python scripts/merge_configs.py                     # 重建国内版 + Play 版全量表
+  python scripts/merge_configs.py --edition domestic   # 只处理一个发行版
+  python scripts/merge_configs.py --no-update-known    # 不改动已知版本表
+  python scripts/merge_configs.py --check              # 校验全量表是否为最新（过期返回 1）
 """
 
 from __future__ import annotations
@@ -57,16 +60,11 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = SCRIPT_DIR.parent
 DEFAULT_CONFIG_DIR = PROJECT_DIR / "config"
 
-KNOWN_FILENAME = "known_configs.json"
-MERGED_FILENAME = "all_configs.json"
-HOOK_GLOB = "hook_config_*.json"
+EDITIONS = ("domestic", "play")
+EDITION_NAMES = {"domestic": "国内版", "play": "Google Play 版"}
 
-# hook_config[_<edition>]_<version>.json
-HOOK_NAME_RE = re.compile(
-    r"^hook_config_(?:(?P<edition>domestic|play)_)?(?P<version>\d+(?:\.\d+)+)$"
-)
-MERGED_EDITION = "domestic"  # 全量表只收国内版
-LEGACY_EDITION = "domestic"  # 无前缀的旧文件按国内版处理
+LEGACY_KNOWN = "known_configs.json"  # 旧版无发行版前缀的已知表，按国内版处理
+LEGACY_EDITION = "domestic"
 
 HOOK_PKG = "plugin.appbrand.jsapi.auth"
 CLASS_FIELDS = ("j1", "c", "a1", "a7")
@@ -75,6 +73,19 @@ DEFAULTS = {"j1_static_method": "d", "j1_instance_method": "g"}
 
 MERGED_INDENT = 4  # 与 Hook 侧完整配置保持一致
 KNOWN_INDENT = 2
+
+HOOK_EDITION_RE = re.compile(
+    r"^hook_config_(?P<edition>domestic|play)_(?P<version>\d+(?:\.\d+)+)$"
+)
+HOOK_LEGACY_RE = re.compile(r"^hook_config_(?P<version>\d+(?:\.\d+)+)$")
+
+
+def known_path(config_dir: Path, edition: str) -> Path:
+    return Path(config_dir) / f"known_configs_{edition}.json"
+
+
+def merged_path(config_dir: Path, edition: str) -> Path:
+    return Path(config_dir) / f"all_configs_{edition}.json"
 
 
 # ============================================================
@@ -88,14 +99,6 @@ def version_key(value: str) -> Tuple[int, ...]:
 def is_version(value: str) -> bool:
     """是否为合法版本号（排除 unknown 等占位值）"""
     return bool(re.fullmatch(r"\d+(?:\.\d+)+", value or ""))
-
-
-def parse_hook_filename(stem: str) -> Optional[Tuple[str, str]]:
-    """hook_config[_edition]_version -> (edition, version)，不合规返回 None"""
-    m = HOOK_NAME_RE.match(stem)
-    if not m:
-        return None
-    return (m.group("edition") or LEGACY_EDITION), m.group("version")
 
 
 def load_json(path: Path) -> Dict[str, Any]:
@@ -117,7 +120,7 @@ def write_text(path: Path, text: str) -> None:
 
 
 def _full_class(value: Any) -> Any:
-    """a1/a7 写成短类名时补全包路径"""
+    """a1/a7 写成短类名时补全包路径（仅国内版默认包）"""
     if not isinstance(value, str):
         return value
     value = value.strip()
@@ -127,7 +130,7 @@ def _full_class(value: Any) -> Any:
 
 
 def _known_entry(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """写入 known_configs.json 的条目：保留稀疏写法，只补全 a1/a7 包路径、剔除空值"""
+    """写入已知表的条目：保留稀疏写法，只补全 a1/a7 包路径、剔除空值"""
     entry: Dict[str, Any] = {}
     for key, val in raw.items():
         if key in ("a1", "a7"):
@@ -157,26 +160,34 @@ def delivery_entry(raw: Dict[str, Any], common: Dict[str, Any]) -> Dict[str, Any
     return entry
 
 
-def collect_hook_configs(config_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], List[str], List[str]]:
+def scan_hook_files(config_dir: Path) -> Dict[str, Any]:
     """
-    扫描 config/hook_config_*.json。
+    扫描 config/hook_config_*.json，按发行版归类。
 
     Returns:
-        (国内版 {版本: 配置}, 采用的文件名, 跳过的文件名[Play 版/非法命名])
+        {
+          "versions": {edition: {版本: 配置}},
+          "files":    {edition: [采用的文件名]},
+          "legacy":   [缺少发行版标识的旧文件名],
+          "skipped":  [命名不合规 / 解析失败的文件名],
+        }
     """
-    found: Dict[str, Dict[str, Any]] = {}
-    files: List[str] = []
+    versions: Dict[str, Dict[str, Dict[str, Any]]] = {e: {} for e in EDITIONS}
+    files: Dict[str, List[str]] = {e: [] for e in EDITIONS}
+    legacy: List[str] = []
     skipped: List[str] = []
 
-    for path in sorted(config_dir.glob(HOOK_GLOB)):
-        parsed = parse_hook_filename(path.stem)
-        if not parsed:
-            skipped.append(path.name)
-            continue
-        edition, version = parsed
-        if edition != MERGED_EDITION:
-            skipped.append(path.name)
-            continue
+    for path in sorted(Path(config_dir).glob("hook_config_*.json")):
+        m = HOOK_EDITION_RE.match(path.stem)
+        if m:
+            edition, version = m.group("edition"), m.group("version")
+        else:
+            m = HOOK_LEGACY_RE.match(path.stem)
+            if not m:
+                skipped.append(path.name)
+                continue
+            edition, version = LEGACY_EDITION, m.group("version")
+            legacy.append(path.name)
 
         try:
             data = load_json(path)
@@ -192,48 +203,46 @@ def collect_hook_configs(config_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], L
             skipped.append(path.name)
             continue
 
-        found[version] = entry
-        files.append(path.name)
+        versions[edition][version] = entry
+        files[edition].append(path.name)
 
-    return found, files, skipped
+    return {"versions": versions, "files": files, "legacy": legacy, "skipped": skipped}
 
 
 # ============================================================
-# 合并主流程
+# 单发行版合并
 # ============================================================
-def sync(
-    config_dir: Path = DEFAULT_CONFIG_DIR,
-    output: Optional[Path] = None,
+def sync_edition(
+    config_dir: Path,
+    edition: str,
+    scanned: Dict[str, Any],
     update_known: bool = True,
     write: bool = True,
     verbose: bool = False,
 ) -> Dict[str, Any]:
-    """
-    同步已知表并构建全量表。
-
-    Args:
-        config_dir:   config 目录
-        output:       全量表输出路径（默认 config/all_configs.json）
-        update_known: 是否把分版本文件中的新版本补进 known_configs.json
-        write:        False 时只构建不落盘（--check 用）
-        verbose:      打印每个版本的来源细节
-
-    返回:
-        {"path", "text", "count", "latest", "added_to_known",
-         "hook_files", "skipped_files", "conflicts"}
-    """
+    """合并单个发行版：已知表 + 分版本文件 -> all_configs_<edition>.json"""
     config_dir = Path(config_dir)
-    known_path = config_dir / KNOWN_FILENAME
-    merged_path = Path(output) if output else config_dir / MERGED_FILENAME
+    k_path = known_path(config_dir, edition)
+    m_path = merged_path(config_dir, edition)
+    label = EDITION_NAMES.get(edition, edition)
 
-    known: Dict[str, Any] = load_json(known_path) if known_path.exists() else {}
+    # 兼容旧的无前缀已知表：仅在 domestic 且新文件不存在时兜底
+    if not k_path.exists() and edition == LEGACY_EDITION:
+        legacy_known = config_dir / LEGACY_KNOWN
+        if legacy_known.exists():
+            k_path = legacy_known
+            if verbose:
+                print(f"  [WARN] {label}: 使用旧文件 {LEGACY_KNOWN}，"
+                      f"建议重命名为 known_configs_{edition}.json")
+
+    known: Dict[str, Any] = load_json(k_path) if k_path.exists() else {}
     known_versions: Dict[str, Dict[str, Any]] = {
         ver: cfg
         for ver, cfg in (known.get("versions") or {}).items()
         if is_version(ver) and isinstance(cfg, dict)
     }
 
-    hook_versions, hook_files, skipped_files = collect_hook_configs(config_dir)
+    hook_versions: Dict[str, Dict[str, Any]] = scanned["versions"].get(edition, {})
     original_known = set(known_versions)
 
     # 已知表优先，分版本文件补缺
@@ -251,56 +260,87 @@ def sync(
         else:
             all_versions[version] = dict(cfg)
 
-    # 新版本回写已知表
+    # 新版本回写已知表（仅写规范命名的文件，避免误改旧文件）
     added: List[str] = []
+    canonical_known = k_path.name == f"known_configs_{edition}.json"
     if update_known:
         for version, cfg in hook_versions.items():
             if version not in known_versions:
                 known_versions[version] = _known_entry(cfg)
                 added.append(version)
                 if write:
-                    print(f"  [OK]   known_configs.json 新增版本 {version}")
+                    print(f"  [OK]   known_configs_{edition}.json 新增版本 {version}")
 
-        if added and write:
+        if added and write and canonical_known:
             known["versions"] = {
                 v: known_versions[v] for v in sorted(known_versions, key=version_key)
             }
-            write_text(known_path, dump_json(known, KNOWN_INDENT))
+            write_text(k_path, dump_json(known, KNOWN_INDENT))
 
-    # 公共字段：known_configs.json 的 common 可覆盖默认值
+    # 公共字段：已知表的 common 可覆盖默认值
     common: Dict[str, Any] = dict(DEFAULTS)
     common.update({k: v for k, v in (known.get("common") or {}).items() if v})
 
     ordered = sorted(all_versions, key=version_key)
+
+    # 完全没有配置且目标文件尚不存在时，不生成空表
+    if not ordered and not m_path.exists():
+        return {
+            "edition": edition, "path": m_path, "text": None, "count": 0,
+            "latest": None, "added_to_known": added, "conflicts": conflicts,
+            "files": scanned["files"].get(edition, []),
+        }
+
     merged: Dict[str, Any] = {"common": {k: common[k] for k in METHOD_FIELDS}}
     for version in ordered:
         merged[version] = delivery_entry(all_versions[version], common)
 
     text = dump_json(merged, MERGED_INDENT)
     if write:
-        write_text(merged_path, text)
+        write_text(m_path, text)
 
     if verbose:
         for version in ordered:
-            source = "known_configs.json" if version in original_known else "hook_config"
-            print(f"  [INFO] {version:<10} <- {source}")
-        for name in skipped_files:
-            print(f"  [INFO] 跳过 {name}（非国内版或命名不合规）")
+            source = f"known_configs_{edition}.json" if version in original_known else "hook_config"
+            print(f"  [INFO] {label} {version:<10} <- {source}")
         for version, key, old, new in conflicts:
-            print(f"  [WARN] {version} 的 {key} 与已知表不一致: 已知={old} 提取={new}")
+            print(f"  [WARN] {label} {version} 的 {key} 与已知表不一致: "
+                  f"已知={old} 提取={new}")
 
     return {
-        "path": merged_path,
+        "edition": edition,
+        "path": m_path,
         "text": text,
         "count": len(ordered),
         "latest": ordered[-1] if ordered else None,
         "added_to_known": added,
-        "hook_files": hook_files,
-        "skipped_files": skipped_files,
         "conflicts": conflicts,
+        "files": scanned["files"].get(edition, []),
     }
 
 
+def sync(
+    config_dir: Path = DEFAULT_CONFIG_DIR,
+    editions: Tuple[str, ...] = EDITIONS,
+    update_known: bool = True,
+    write: bool = True,
+    verbose: bool = False,
+) -> Dict[str, Any]:
+    """按发行版合并，返回 {"editions": {edition: 结果}, "legacy": [...], "skipped": [...]}"""
+    scanned = scan_hook_files(config_dir)
+    results = {
+        edition: sync_edition(
+            config_dir, edition, scanned,
+            update_known=update_known, write=write, verbose=verbose,
+        )
+        for edition in editions
+    }
+    return {"editions": results, "legacy": scanned["legacy"], "skipped": scanned["skipped"]}
+
+
+# ============================================================
+# 主入口
+# ============================================================
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -308,15 +348,15 @@ def main() -> int:
         pass
 
     parser = argparse.ArgumentParser(
-        description="合并微信（国内版）全量 Hook 配置",
+        description="按发行版合并微信 Hook 全量配置（国内版 / Google Play 版）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--config-dir", default=str(DEFAULT_CONFIG_DIR),
                         help="config 目录（默认 config/）")
-    parser.add_argument("--output", "-o", default=None,
-                        help="全量表输出路径（默认 config/all_configs.json）")
+    parser.add_argument("--edition", choices=["all", *EDITIONS], default="all",
+                        help="发行版：domestic=国内版，play=Google Play 版，all=全部")
     parser.add_argument("--no-update-known", action="store_true",
-                        help="只重建全量表，不把新版本写回 known_configs.json")
+                        help="只重建全量表，不把新版本写回已知表")
     parser.add_argument("--check", action="store_true",
                         help="只校验全量表是否为最新，过期返回非 0")
     parser.add_argument("--verbose", "-v", action="store_true", help="详细输出")
@@ -327,31 +367,52 @@ def main() -> int:
         print(f"  [ERR]  config 目录不存在: {config_dir}", file=sys.stderr)
         return 1
 
+    editions = EDITIONS if args.edition == "all" else (args.edition,)
     result = sync(
         config_dir=config_dir,
-        output=Path(args.output) if args.output else None,
+        editions=editions,
         update_known=not args.no_update_known and not args.check,
         write=not args.check,
         verbose=args.verbose,
     )
-
-    merged_path: Path = result["path"]
+    editions_result: Dict[str, Dict[str, Any]] = result["editions"]
 
     if args.check:
-        existing = merged_path.read_text(encoding="utf-8") if merged_path.exists() else ""
-        if existing != result["text"]:
-            print(f"  [ERR]  {merged_path.name} 不是最新，请运行: "
-                  f"python scripts/merge_configs.py", file=sys.stderr)
+        stale: List[str] = []
+        for res in editions_result.values():
+            path: Path = res["path"]
+            if res["text"] is None:
+                continue
+            existing = path.read_text(encoding="utf-8") if path.exists() else ""
+            if existing != res["text"]:
+                stale.append(path.name)
+        if stale:
+            print(f"  [ERR]  {', '.join(stale)} 不是最新，"
+                  f"请运行: python scripts/merge_configs.py", file=sys.stderr)
             return 1
-        print(f"  [OK]   {merged_path.name} 已是最新（{result['count']} 个版本）")
+        summary = "，".join(
+            f"{r['path'].name}={r['count']}" for r in editions_result.values()
+            if r["text"] is not None
+        )
+        print(f"  [OK]   全量配置已是最新（{summary} 个版本）")
         return 0
 
-    print(f"  [OK]   全量配置已生成: {merged_path}")
-    print(f"  [INFO] 版本数: {result['count']}  最新: {result['latest'] or '(空)'}")
-    print(f"  [INFO] 合并来源: {len(result['hook_files'])} 个国内版文件"
-          f" + known_configs.json")
-    if result["added_to_known"]:
-        print(f"  [INFO] known_configs.json 新增: {', '.join(result['added_to_known'])}")
+    for edition, res in editions_result.items():
+        label = EDITION_NAMES.get(edition, edition)
+        if res["text"] is None:
+            print(f"  [INFO] {label}: 暂无配置，未生成 {res['path'].name}")
+            continue
+        print(f"  [OK]   {res['path'].name}（{label}）")
+        print(f"         {res['count']} 个版本，最新 {res['latest'] or '(空)'}，"
+              f"来源 {len(res['files'])} 个分版本文件 + known_configs_{edition}.json")
+        if res["added_to_known"]:
+            print(f"         已知表新增: {', '.join(res['added_to_known'])}")
+
+    for name in result["legacy"]:
+        print(f"  [WARN] {name} 缺少发行版标识，建议重命名为 "
+              f"hook_config_domestic_<版本>.json")
+    for name in result["skipped"]:
+        print(f"  [WARN] 跳过 {name}（命名不合规或解析失败）")
     return 0
 
 

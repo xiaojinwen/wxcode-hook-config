@@ -1,0 +1,22 @@
+{
+  "_comment": "微信 Hook 配置已知版本表（Google Play 版）",
+  "_fields": {
+    "j1": "任务提交器（有 d().g() 链式调用）",
+    "c": "参数类（构造函数 8 参数）",
+    "a1": "单参回调: new XX(this)，实现 o2 接口",
+    "a7": "双参回调: new XX(this, callback)"
+  },
+  "versions": {
+    "8.0.68": {
+      "j1": "jj0.k1",
+      "c": "ei0.c",
+      "a1": "com.tencent.mm.plugin.type.jsapi.auth.l2",
+      "a7": "com.tencent.mm.plugin.type.jsapi.auth.m2",
+      "_note": "Play 版登录实现在 plugin.type.jsapi.auth，非 appbrand"
+    }
+  },
+  "common": {
+    "j1_static_method": "d",
+    "j1_instance_method": "g"
+  }
+}

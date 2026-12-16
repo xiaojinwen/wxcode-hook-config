@@ -1,0 +1,12 @@
+{
+    "common": {
+        "j1_static_method": "d",
+        "j1_instance_method": "g"
+    },
+    "8.0.68": {
+        "j1": "jj0.k1",
+        "c": "ei0.c",
+        "a1": "com.tencent.mm.plugin.type.jsapi.auth.l2",
+        "a7": "com.tencent.mm.plugin.type.jsapi.auth.m2"
+    }
+}

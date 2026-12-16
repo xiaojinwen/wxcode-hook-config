@@ -170,8 +170,8 @@ jobs:
         run: |
           set -e
           # 新版本已写入 config/hook_config_<发行版>_<版本>.json，
-          # 这里把它并入 known_configs.json，并重建国内版全量配置表 all_configs.json
-          # （Play 版包路径不同，不会进入国内全量表）
+          # 这里把它并入 known_configs_<发行版>.json，并重建
+          # all_configs_domestic.json / all_configs_play.json（两个发行版分开成表）
           python3 scripts/merge_configs.py --verbose
           python3 scripts/merge_configs.py --check
 
@@ -181,7 +181,7 @@ jobs:
           name: hook-config
           path: |
             config/hook_config_*.json
-            config/all_configs.json
+            config/all_configs_*.json
           retention-days: 90
 
       - name: 提交配置到仓库
@@ -206,7 +206,7 @@ jobs:
           if [ -n "$VERSION" ] && [ -f "config/hook_config_${EDITION}_${VERSION}.json" ]; then
             CONFIG_FILE="config/hook_config_${EDITION}_${VERSION}.json"
           else
-            CONFIG_FILE=$(ls -t config/hook_config_*.json 2>/dev/null | head -1 || true)
+            CONFIG_FILE=$(ls -t config/hook_config_${EDITION}_*.json 2>/dev/null | head -1 || true)
           fi
 
           if [ -z "$CONFIG_FILE" ]; then
@@ -215,16 +215,16 @@ jobs:
             echo "生成的配置文件: $CONFIG_FILE"
           fi
 
-          # Git 提交：分版本文件 + 已知版本表 + 国内全量配置表
+          # Git 提交：分版本文件 + 已知版本表 + 全量配置表（均按发行版命名）
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add config/known_configs.json
+          git add config/known_configs_*.json
           if ls config/hook_config_*.json >/dev/null 2>&1; then
             git add config/hook_config_*.json
           fi
-          if [ -f config/all_configs.json ]; then
-            git add config/all_configs.json
+          if ls config/all_configs_*.json >/dev/null 2>&1; then
+            git add config/all_configs_*.json
           fi
 
           if git diff --cached --quiet; then
@@ -256,17 +256,14 @@ jobs:
           python3 - <<'PYEOF'
           import json, pathlib, re
 
-          p = pathlib.Path("config/all_configs.json")
-          if not p.exists():
-              print("国内全量表: 不存在")
-          else:
+          for p in sorted(pathlib.Path("config").glob("all_configs_*.json")):
               d = json.loads(p.read_text(encoding="utf-8"))
               vers = [k for k in d if re.fullmatch(r"\d+(?:\.\d+)+", k)]
               vers.sort(key=lambda v: tuple(int(x) for x in v.split(".")))
-              print(f"国内全量表: {p.name}  版本数={len(vers)}  最新={vers[-1] if vers else '(空)'}")
+              print(f"{p.name}: 版本数={len(vers)}  最新={vers[-1] if vers else '(空)'}")
               if d.get("common"):
                   print(f"  common: {d['common']}")
-              for v in vers[-3:]:
+              for v in vers[-2:]:
                   c = d[v]
                   print(f"  {v}: j1={c.get('j1')} c={c.get('c')} a1={c.get('a1')} a7={c.get('a7')}")
           PYEOF
